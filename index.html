@@ -199,7 +199,8 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const $ = (id) => document.getElementById(id);
 let usuario = null, reportes = [], actual = null, esAdmin = false;
-let vistaUso = false, vistaUsr = false, vistaProv = false, vistaEsp = false;
+let vistaUso = false, vistaUsr = false, vistaProv = false, vistaEsp = false, vistaQue = false;
+let quejas = [], quejasAt = {}, quejasErr = '';
 
 const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Acceso: Carlos siempre; los demás solo si su correo está en la lista y está activo.
@@ -258,12 +259,12 @@ async function cargar() {
     $('contenido').innerHTML = '<div class="plano">No se pudo leer el reporte (' + (e.code || 'error') + '). Si acabas de entrar por primera vez, avisa a Carlos.</div>';
     pintarTabs(); return;
   }
-  if (!reportes.length) { $('contenido').innerHTML = '<div class="plano">Todavía no hay reportes guardados.</div>'; pintarTabs(); return; }
+  if (!reportes.length) { $('contenido').innerHTML = '<div class="plano">Todavía no hay reportes guardados.</div>'; pintarTabs(); abrirQuejasSiHash(); return; }
   await cargarAclaraciones();
   const pedido = new URLSearchParams(location.search).get('r');
   actual = (pedido && reportes.find(r => r.tipo === pedido)) || reportes[0];
   await registrar('abrir', { tipoPedido: pedido || '' });
-  pintarTabs(); pintar();
+  pintarTabs(); pintar(); abrirQuejasSiHash();
 }
 
 function etiquetaTipo(t) { return t === 'am' ? '🔔 Mañana (9:02)' : '🕒 Tarde (6 pm)'; }
@@ -272,14 +273,17 @@ function pintarTabs() {
   let h = '';
   tipos.forEach(t => {
     const r = reportes.find(x => x.tipo === t);
-    h += '<button class="tab' + (!vistaUso && !vistaUsr && !vistaProv && !vistaEsp && actual && actual.tipo === t ? ' on' : '') + '" data-tipo="' + t + '">' + etiquetaTipo(t) + ' · ' + fmtFecha(r.fecha) + '</button>';
+    h += '<button class="tab' + (!vistaUso && !vistaUsr && !vistaProv && !vistaEsp && !vistaQue && actual && actual.tipo === t ? ' on' : '') + '" data-tipo="' + t + '">' + etiquetaTipo(t) + ' · ' + fmtFecha(r.fecha) + '</button>';
   });
   if (reportes.some(r => r.esperaResumen)) h += '<button class="tab' + (vistaEsp ? ' on' : '') + '" data-esp="1">⏳ Esperando: por tema</button>';
+  if (esAdmin) h += '<button class="tab' + (vistaQue ? ' on' : '') + '" data-que="1">🚨 Quejas</button>';
   if (esAdmin) h += '<button class="tab' + (vistaUso ? ' on' : '') + '" data-uso="1">📈 Uso de la página</button>';
   if (esAdmin) h += '<button class="tab' + (vistaUsr ? ' on' : '') + '" data-usr="1">👥 Usuarios</button>';
   if (esAdmin) h += '<button class="tab' + (vistaProv ? ' on' : '') + '" data-prov="1">🚫 Proveedores</button>';
   $('tabs').innerHTML = h;
   $('tabs').querySelectorAll('.tab').forEach(b => b.addEventListener('click', async () => {
+    vistaQue = false;
+    if (b.dataset.que) { if (!esAdmin) return; vistaQue = true; vistaEsp = false; vistaUso = false; vistaUsr = false; vistaProv = false; registrar('quejas_abrir'); pintarTabs(); await pintarQuejas(); return; }
     if (b.dataset.esp) { vistaEsp = true; vistaUso = false; vistaUsr = false; vistaProv = false; registrar('esperando_tema'); pintarTabs(); pintarEsperando(); return; }
     if (b.dataset.uso) { vistaUso = true; vistaUsr = false; vistaProv = false; vistaEsp = false; pintarTabs(); await pintarUso(); return; }
     if (b.dataset.usr) { vistaUsr = true; vistaUso = false; vistaProv = false; vistaEsp = false; pintarTabs(); await pintarUsuarios(''); return; }
@@ -578,6 +582,115 @@ async function pintarProveedores() {
   }));
 }
 
+
+// ---------- Quejas y atención urgente (SOLO cuentas maestras) ----------
+// Lee lo que guarda n8n en quejas_reporte (una ficha por queja) y las marcas de «atendida» en quejas_atendidas.
+// Las reglas de Firebase dejan leer y escribir esas colecciones solo a las cuentas maestras. Con ?q=prueba se leen las colecciones de prueba.
+const QPRUEBA = new URLSearchParams(location.search).get('q') === 'prueba';
+const QEN_PRUEBA = QPRUEBA || COL_REPORTE.indexOf('_prueba') > 0;
+const COL_QUE = QEN_PRUEBA ? 'quejas_reporte_prueba' : 'quejas_reporte';
+const COL_QAT = QEN_PRUEBA ? 'quejas_atendidas_prueba' : 'quejas_atendidas';
+function abrirQuejasSiHash() {
+  if (esAdmin && location.hash === '#quejas') { const b = $('tabs').querySelector('[data-que]'); if (b) b.click(); }
+}
+function qFuera(ms) {
+  const l = new Date(ms - 6 * 3600000), dia = l.getUTCDay(), h = l.getUTCHours() + l.getUTCMinutes() / 60;
+  if (dia === 0) return true;
+  if (dia >= 1 && dia <= 5) return !(h >= 9 && h < 18);
+  if (dia === 6) return !(h >= 9 && h < 14);
+  return true;
+}
+function qHoras(desde, hasta) {
+  if (!desde || hasta <= desde) return 0;
+  let t = desde, min = 0; const tope = desde + 60 * 86400000;
+  while (t < hasta && t < tope) { if (!qFuera(t)) min += Math.min(15, (hasta - t) / 60000); t += 15 * 60000; }
+  return Math.round(min / 6) / 10;
+}
+function qFecha(ms) {
+  try { return new Date(ms).toLocaleString('es-MX', { timeZone: 'America/Chihuahua', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }); } catch (e) { return ''; }
+}
+function qId(d) { return String(d.id || d._id || ''); }
+// Atendida: Carlos la marcó y el cliente no ha vuelto a escribir desde entonces (misma regla que el correo).
+function qAtendida(d) {
+  const m = quejasAt[qId(d)];
+  return !!m && !(Number(d.ultimoClienteMs) > (Number(m.fechaClienteMs) || 0) + 1000);
+}
+async function cargarQuejas() {
+  quejasErr = '';
+  try {
+    const sn = await getDocs(query(collection(db, COL_QUE), orderBy('actualizado', 'desc'), limit(300)));
+    quejas = sn.docs.map(d => Object.assign({ _id: d.id }, d.data()));
+    const sa = await getDocs(collection(db, COL_QAT));
+    quejasAt = {}; sa.docs.forEach(d => { quejasAt[d.id] = d.data(); });
+  } catch (e) { quejasErr = e.code || 'error'; quejas = []; quejasAt = {}; }
+}
+async function pintarQuejas() {
+  $('tituloReporte').textContent = '🚨 Quejas y atención urgente';
+  $('subReporte').textContent = 'Quejas detectadas en las conversaciones · solo lo ves tú' + (QEN_PRUEBA ? ' · DATOS DE PRUEBA' : '');
+  $('contenido').innerHTML = '<div class="plano">Cargando…</div>';
+  await cargarQuejas();
+  pintarQuejasVista();
+}
+function fichaQueja(d, tipo) {
+  const id = qId(d), ahora = Date.now();
+  const at = qAtendida(d);
+  const colorB = tipo === 'urgente' ? '#dc2626' : (tipo === 'hoy' ? '#ea580c' : (tipo === 'leer' ? '#2563eb' : '#16a34a'));
+  const icono = tipo === 'urgente' ? '🔴' : (tipo === 'hoy' ? '🟠' : (tipo === 'leer' ? '🔵' : '✅'));
+  const tel = String(d.telefono || '');
+  const quien = '<b>' + esc(d.nombre || 'Sin nombre') + '</b>' + (tel ? ' · ' + esc(tel) : '') + (d.waUrl ? ' · <a href="' + esc(d.waUrl) + '" target="_blank" rel="noopener">abrir WhatsApp 💬</a>' : '');
+  const desde = Number(d.quejaMs) || 0;
+  let estado;
+  if (d.respPersona) estado = 'Una persona respondió' + (d.respPersonaMs ? ' el ' + esc(qFecha(Number(d.respPersonaMs))) : '') + (d.respPersonaTexto ? ': «' + esc(d.respPersonaTexto) + '»' : '') + '.';
+  else estado = 'Sin respuesta de una persona' + (desde ? ' desde el ' + esc(qFecha(desde)) + ' (' + qHoras(desde, ahora) + ' h hábiles)' : '') + '.';
+  let h = '<div class="card" style="border-top-color:' + colorB + '"><div class="pad">';
+  h += '<div style="font-size:14px;color:#1a1a1a">' + icono + ' ' + quien + '</div>';
+  h += '<div style="font-style:italic;margin:6px 0;font-size:14px">«' + esc(d.frase || '') + '»</div>';
+  h += '<div class="ayuda" style="margin:0 0 3px">Motivo: ' + esc(d.motivo || 'Otro') + ' · Venta perdida: ' + (d.ventaPerdida === 'si' ? 'Sí (lo dice el cliente)' : (d.ventaPerdida === 'no' ? 'No' : 'No se sabe')) + (d.negocio ? ' · ' + esc(d.negocio) : '') + (d.canal ? ' · ' + esc(String(d.canal).replace('TYPE_', '')) : '') + '</div>';
+  if (d.antes) h += '<div class="ayuda" style="margin:0 0 3px">Antes: ' + esc(d.antes) + '</div>';
+  h += '<div style="font-size:12px;color:#7f1d1d;font-weight:600;margin-top:3px">' + estado + (d.accion ? ' Acción sugerida: ' + esc(d.accion) : '') + '</div>';
+  if (d.sinFicha) h += '<div class="ayuda" style="margin-top:4px">⚠️ No se pudo leer el análisis de esta conversación; revísala a mano.</div>';
+  if (at) { const m = quejasAt[id] || {}; h += '<div class="ayuda" style="margin-top:6px;color:#166534">✔ Marcada como atendida' + (m.por ? ' por ' + esc(m.por) : '') + '.</div>'; }
+  h += '<div style="margin-top:8px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (at ? ';background:#64748b' : '') + '" data-qat="' + esc(id) + '" data-marcar="' + (at ? '0' : '1') + '">' + (at ? '↩ Deshacer' : '✔ Marcar como atendida') + '</button></div>';
+  h += '</div></div>';
+  return h;
+}
+function pintarQuejasVista() {
+  if (quejasErr) { $('contenido').innerHTML = '<div class="plano">No se pudieron leer las quejas (' + esc(quejasErr) + '). Si dice permission-denied, falta entrar con una cuenta maestra o aplicar las reglas de Firebase.</div>'; return; }
+  const ok = quejas.filter(d => d.gravedad !== 'resuelta' && !qAtendida(d));
+  const urg = ok.filter(d => d.gravedad === 'urgente').sort((a, b) => (Number(a.quejaMs) || 0) - (Number(b.quejaMs) || 0));
+  const hoy = ok.filter(d => d.gravedad === 'hoy').sort((a, b) => (Number(b.quejaMs) || 0) - (Number(a.quejaMs) || 0));
+  const leer = ok.filter(d => d.gravedad === 'leer').sort((a, b) => (Number(b.quejaMs) || 0) - (Number(a.quejaMs) || 0));
+  const hechas = quejas.filter(d => d.gravedad === 'resuelta' || qAtendida(d)).sort((a, b) => (Number(b.quejaMs) || 0) - (Number(a.quejaMs) || 0));
+  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + urg.length + ' urgentes · ' + hoy.length + ' para atender hoy · ' + leer.length + ' para leer · ' + hechas.length + ' ya atendidas</div></div></div>';
+  if (!quejas.length) h += '<div class="plano">Todavía no hay quejas guardadas. Aparecen después de la corrida de las 9:02.</div>';
+  else if (!urg.length) h += '<div class="plano" style="color:#166534;font-weight:600">✅ Sin atención urgente</div>';
+  h += urg.map(d => fichaQueja(d, 'urgente')).join('');
+  if (hoy.length) h += '<div style="font-weight:700;font-size:14px;color:var(--val-dark-blue);margin:12px 2px 6px">Atender hoy (' + hoy.length + ')</div>' + hoy.map(d => fichaQueja(d, 'hoy')).join('');
+  if (leer.length) h += '<div style="font-weight:700;font-size:14px;color:var(--val-dark-blue);margin:12px 2px 6px">Para leer (' + leer.length + ')</div>' + leer.map(d => fichaQueja(d, 'leer')).join('');
+  if (hechas.length) h += '<details class="sec" id="qHechas"><summary>Atendidas o resueltas (' + hechas.length + ')</summary><div class="cuerpo">' + hechas.map(d => fichaQueja(d, 'hecha')).join('') + '</div></details>';
+  const abierto = $('qHechas') ? $('qHechas').open : false;
+  const y = window.scrollY;
+  $('contenido').innerHTML = h;
+  if ($('qHechas')) $('qHechas').open = abierto;
+  window.scrollTo(0, y);
+  $('contenido').querySelectorAll('button[data-qat]').forEach(b => b.addEventListener('click', () => marcarQueja(b.dataset.qat, b.dataset.marcar === '1')));
+}
+async function marcarQueja(id, marcar) {
+  const d = quejas.find(x => qId(x) === id);
+  if (!d) return;
+  try {
+    if (marcar) {
+      await setDoc(doc(db, COL_QAT, id), { id: id, conversacionId: d.conversacionId || '', por: usuario.email, fechaClienteMs: Number(d.ultimoClienteMs) || 0, ts: serverTimestamp() });
+      quejasAt[id] = { id: id, por: usuario.email, fechaClienteMs: Number(d.ultimoClienteMs) || 0 };
+      registrar('queja_atendida');
+    } else {
+      await deleteDoc(doc(db, COL_QAT, id));
+      delete quejasAt[id];
+      registrar('queja_deshacer');
+    }
+    pintarQuejasVista();
+  } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); }
+}
 
 // ---------- Pestaña «Esperando: por tema» ----------
 const MOT_CORTO = { nuestra: 'Nos tocaba a nosotros', cotizacion: 'Cotización enviada', datos: 'Pedimos datos del auto', cita: 'Cita pendiente', pregunta: 'Pregunta sin respuesta', otro: 'Otro' };
