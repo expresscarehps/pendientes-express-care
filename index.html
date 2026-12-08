@@ -142,6 +142,22 @@
     .acl-btn{width:40px;height:40px}
     #aclAviso{bottom:auto;top:12px}
   }
+
+  /* ---- Agrupar pendientes por servicio (8-dic-2026) ---- */
+  .agr-bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--val-dark-gray)}
+  .agr-bar .agr-et{font-weight:700;margin-right:2px}
+  .agr-bar .agr-et + .agr-chip{margin-left:0}
+  .agr-bar .agr-sep{width:10px}
+  .agr-chip{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--val-light-gray);border-radius:999px;background:#fff;color:var(--text);cursor:pointer}
+  .agr-chip.on{background:var(--val-dark-blue);border-color:var(--val-dark-blue);color:#fff}
+  tr.agr-h td{background:#eef3fb;color:var(--val-dark-blue);font-weight:700;font-size:13px;padding:9px 10px!important;border-top:2px solid var(--val-dark-blue);cursor:pointer;user-select:none}
+  tr.agr-h td .agr-n{display:inline-block;min-width:22px;text-align:center;background:var(--val-dark-blue);color:#fff;border-radius:999px;padding:1px 8px;margin-left:6px;font-size:12px}
+  tr.agr-h td .agr-r{float:right;font-weight:500;font-size:11px;color:var(--val-dark-gray)}
+  tr.agr-h td .agr-f{display:inline-block;margin-right:6px;transition:transform .15s}
+  tr.agr-h.cerrado td .agr-f{transform:rotate(-90deg)}
+  tr.agr-vm td{color:var(--val-dark-gray);cursor:pointer;font-size:12.5px;font-weight:600;padding:8px 10px!important;border-top:1px solid #f0f0f0;user-select:none}
+  tr.agr-vm:hover td{color:var(--val-dark-blue)}
+  tr.agr-oculta{display:none}
 </style>
 </head>
 <body>
@@ -326,8 +342,112 @@ function pintar(quieto) {
   $('contenido').querySelectorAll('details.sec > summary').forEach(sm => sm.addEventListener('click', () => { const d = sm.parentElement; if (!d.open) registrar('seccion', { seccion: d.id }); }));
   activarAclarar();
   activarTarjetas();
+  try { agruparListas(); } catch (e) { console.error('agrupar', e); }
   ajustarAlturas();
   if (!quieto) abrirAncla();
+}
+
+// ---------- Agrupar pendientes por servicio y ordenar por fecha (8-dic-2026) ----------
+// Solo reordena las filas que ya trae la página (no toca n8n ni los datos). Servicio = palabras clave del «Qué pidió» (gana el que aparece primero).
+const AGR_SERVICIOS = [
+  ['llantas', '🛞', 'Llantas', /llanta|neumatic|\brines?\b|\d{3}\s?\/\s?\d{2}\s?r\s?\d{2}/],
+  ['frenos', '🛑', 'Frenos', /freno|balata|pastilla|\bdiscos?\b|rectific/],
+  ['suspension', '🔧', 'Suspensión y dirección', /suspensi|amortigu|horquill|\bbrazos?\b|rotula|direccion hidraul|direccion asist|direccion dura|cremallera|sistema de direccion|terminal(es)? de direccion|barra de direccion|\bbujes?\b|balero|resorte|\bcoples?\b/],
+  ['anticongelante', '🧊', 'Anticongelante y enfriamiento', /anticongel|refrigerante|radiador|enfriamiento|sobrecalent|termostato/],
+  ['afinacion', '🛢️', 'Afinación y aceite', /afinaci|aceite|bujia|filtro|servicio completo|servicio mayor|servicio menor|mantenimiento|multipunto/],
+  ['alineacion', '⚖️', 'Alineación y balanceo', /alineaci|balanceo/],
+  ['electrico', '🔋', 'Batería y eléctrico', /bateria|acumulador|alternador|\bmarcha\b|electric|\bfocos?\b/],
+  ['clima', '❄️', 'Clima / aire acondicionado', /aire acondicionado|\bclima\b|\ba\/c\b|compresor/],
+  ['quejas', '⚠️', 'Queja o baja de mensajes', /queja|dejen de mandar|no tiene contrato|molest|reclam/],
+  ['citas', '📅', 'Cita o agendar', /\bcita\b|agendar|apartar|espacio para llevar|disponibilidad/],
+  ['facturas', '🧾', 'Factura o datos fiscales', /factura|\bxml\b|\brfc\b|constancia/],
+  ['diagnostico', '🔍', 'Diagnóstico o revisión', /diagnostic|revision completa|revision general|revision del carro/],
+  ['promo', '📣', 'Promoción o anuncio', /promoci|anuncio|meses sin intereses|descuento|oferta|paquete/]
+];
+const AGR_RESP = ['quejas', 'citas', 'facturas', 'diagnostico', 'promo'];  // solo se usan si no aparece ningún servicio
+const AGR_OTRO = ['otro', '❓', 'Otro / sin petición clara'];
+function agrNorm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function agrServicio(texto) {
+  const t = agrNorm(texto);
+  let mejor = null, pos = 1e9;
+  AGR_SERVICIOS.forEach(s => { if (AGR_RESP.indexOf(s[0]) >= 0) return; const m = s[3].exec(t); if (m && m.index < pos) { pos = m.index; mejor = s; } });
+  if (!mejor) { for (const k of AGR_RESP) { const f = AGR_SERVICIOS.find(s => s[0] === k); if (f && f[3].test(t)) { mejor = f; break; } } }
+  return mejor ? { id: mejor[0], emoji: mejor[1], nombre: mejor[2] } : { id: AGR_OTRO[0], emoji: AGR_OTRO[1], nombre: AGR_OTRO[2] };
+}
+// Fecha de la fila: usa data-f si existe; si no, el texto «dd/mm hh:mm a.m.» de la columna FECHA (sin año: se toma el más reciente que no sea futuro).
+function agrFechaFila(tr) {
+  const f = tr.dataset.f; if (f) { const d = Date.parse(f); if (!isNaN(d)) return d; }
+  const td = tr.children[1]; const x = td && /(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})\s*([ap])/i.exec(td.textContent.replace(/\./g, ''));
+  if (!x) return 0;
+  const ahora = new Date(); let h = parseInt(x[3], 10) % 12; if (x[5].toLowerCase() === 'p') h += 12;
+  let d = Date.UTC(ahora.getUTCFullYear(), parseInt(x[2], 10) - 1, parseInt(x[1], 10), h + 6, parseInt(x[4], 10)); // hora Chihuahua (UTC-6)
+  if (d > Date.now() + 36e5 * 24) d = Date.UTC(ahora.getUTCFullYear() - 1, parseInt(x[2], 10) - 1, parseInt(x[1], 10), h + 6, parseInt(x[4], 10));
+  return d;
+}
+function agrHace(ms) {
+  if (!ms) return '';
+  const h = (Date.now() - ms) / 36e5;
+  if (h < 1) return 'hace menos de 1 h';
+  if (h < 24) return 'hace ' + Math.floor(h) + ' h';
+  const d = Math.floor(h / 24); return d === 1 ? 'hace 1 día' : 'hace ' + d + ' días';
+}
+const AGR_CLAVE = 'pendientes_agrupar_v1';
+let agrPref = { modo: 'servicio', orden: 'reciente' };
+try { const g = JSON.parse(localStorage.getItem(AGR_CLAVE) || 'null'); if (g && (g.modo === 'servicio' || g.modo === 'sin') && (g.orden === 'reciente' || g.orden === 'antiguo')) agrPref = g; } catch (e) {}
+const agrCerrados = {}, agrTodo = {};
+const AGR_VISIBLES = 10;  // casos que se ven de cada servicio antes de «N más…»
+const AGR_SEC = (id) => id === 'sec-fh' || id.indexOf('sec-sin') === 0;
+function agruparListas() {
+  const c = $('contenido'); if (!c) return;
+  c.querySelectorAll('details.sec').forEach(d => {
+    if (!AGR_SEC(d.id)) return;
+    const tabla = d.querySelector('table'); const tb = tabla && tabla.querySelector('tbody'); if (!tb) return;
+    const cuerpo = d.querySelector('.cuerpo');
+    if (!cuerpo.querySelector('.agr-bar')) {
+      const bar = document.createElement('div'); bar.className = 'agr-bar';
+      bar.innerHTML = '<span class="agr-et">Agrupar:</span><button type="button" class="agr-chip" data-agr="modo" data-v="sin">Sin agrupar</button><button type="button" class="agr-chip" data-agr="modo" data-v="servicio">Por servicio</button>' +
+        '<span class="agr-sep"></span><span class="agr-et">Orden:</span><button type="button" class="agr-chip" data-agr="orden" data-v="reciente">Más reciente primero</button><button type="button" class="agr-chip" data-agr="orden" data-v="antiguo">Más antiguo primero</button>';
+      cuerpo.insertBefore(bar, cuerpo.querySelector('.tw'));
+      bar.querySelectorAll('.agr-chip').forEach(btn => btn.addEventListener('click', () => {
+        agrPref[btn.dataset.agr] = btn.dataset.v;
+        try { localStorage.setItem(AGR_CLAVE, JSON.stringify(agrPref)); } catch (e) {}
+        agruparListas();
+      }));
+    }
+    cuerpo.querySelectorAll('.agr-chip').forEach(btn => btn.classList.toggle('on', agrPref[btn.dataset.agr] === btn.dataset.v));
+    tb.querySelectorAll('tr.agr-h, tr.agr-vm').forEach(h => h.remove());
+    const filas = Array.from(tb.querySelectorAll('tr'));
+    const dir = agrPref.orden === 'reciente' ? -1 : 1;
+    // La tabla de la mañana trae «Fecha | Días | Qué pidió»; la de la tarde «Escribió | Qué pidió» (sin Días): se busca la columna por su título.
+    const ths = Array.from(tabla.querySelectorAll('thead th')).map(th => agrNorm(th.textContent));
+    let colQue = ths.findIndex(t => t.indexOf('que pidio') >= 0); if (colQue < 0) colQue = 3;
+    filas.forEach(tr => { tr.classList.remove('agr-oculta'); tr._ms = agrFechaFila(tr); tr._srv = agrServicio(tr.children[colQue] ? tr.children[colQue].textContent : ''); });
+    const ncol = (tabla.querySelectorAll('thead th').length) || 7;
+    if (agrPref.modo === 'sin') {
+      filas.sort((a, b) => (a._ms - b._ms) * dir).forEach(tr => tb.appendChild(tr));
+      return;
+    }
+    const grupos = {};
+    filas.forEach(tr => { (grupos[tr._srv.id] = grupos[tr._srv.id] || { srv: tr._srv, filas: [] }).filas.push(tr); });
+    const lista = Object.keys(grupos).map(k => grupos[k]);
+    lista.forEach(g => { g.filas.sort((a, b) => (a._ms - b._ms) * dir); g.ms = g.filas.reduce((m, tr) => dir < 0 ? Math.max(m, tr._ms) : Math.min(m, tr._ms || 9e15), dir < 0 ? 0 : 9e15); });
+    lista.sort((a, b) => { if (a.srv.id === 'otro') return 1; if (b.srv.id === 'otro') return -1; return (a.ms - b.ms) * dir; });
+    lista.forEach(g => {
+      const clave = d.id + '|' + g.srv.id, cerrado = agrCerrados[clave] !== false, todo = !!agrTodo[clave], n = g.filas.length;  // de inicio todo sale colapsado
+      const h = document.createElement('tr'); h.className = 'agr-h' + (cerrado ? ' cerrado' : ''); h.dataset.agr = g.srv.id;
+      const td = document.createElement('td'); td.colSpan = ncol;
+      td.innerHTML = '<span class="agr-f">▾</span>' + g.srv.emoji + ' ' + esc(g.srv.nombre) + '<span class="agr-n">' + n + '</span><span class="agr-r">' + (dir < 0 ? 'el más reciente: ' : 'el más antiguo: ') + agrHace(g.ms) + '</span>';
+      h.appendChild(td); tb.appendChild(h);
+      g.filas.forEach((tr, i) => { tb.appendChild(tr); tr.classList.toggle('agr-oculta', cerrado || (!todo && i >= AGR_VISIBLES)); });
+      h.addEventListener('click', () => { agrCerrados[clave] = (agrCerrados[clave] === false); agruparListas(); });
+      if (!cerrado && n > AGR_VISIBLES) {
+        const vm = document.createElement('tr'); vm.className = 'agr-vm';
+        const t2 = document.createElement('td'); t2.colSpan = ncol; t2.textContent = todo ? '▴ Ver menos' : '▸ ' + (n - AGR_VISIBLES) + ' más…';
+        vm.appendChild(t2); tb.appendChild(vm);
+        vm.addEventListener('click', () => { agrTodo[clave] = !agrTodo[clave]; agruparListas(); });
+      }
+    });
+  });
 }
 function ajustarAlturas() {
   const h = document.querySelector('#app .hdr');
