@@ -418,7 +418,10 @@ function agruparListas() {
     tb.querySelectorAll('tr.agr-h, tr.agr-vm').forEach(h => h.remove());
     const filas = Array.from(tb.querySelectorAll('tr'));
     const dir = agrPref.orden === 'reciente' ? -1 : 1;
-    filas.forEach(tr => { tr.classList.remove('agr-oculta'); tr._ms = agrFechaFila(tr); tr._srv = agrServicio(tr.children[3] ? tr.children[3].textContent : ''); });
+    // La tabla de la mañana trae «Fecha | Días | Qué pidió»; la de la tarde «Escribió | Qué pidió» (sin Días): se busca la columna por su título.
+    const ths = Array.from(tabla.querySelectorAll('thead th')).map(th => agrNorm(th.textContent));
+    let colQue = ths.findIndex(t => t.indexOf('que pidio') >= 0); if (colQue < 0) colQue = 3;
+    filas.forEach(tr => { tr.classList.remove('agr-oculta'); tr._ms = agrFechaFila(tr); tr._srv = agrServicio(tr.children[colQue] ? tr.children[colQue].textContent : ''); });
     const ncol = (tabla.querySelectorAll('thead th').length) || 7;
     if (agrPref.modo === 'sin') {
       filas.sort((a, b) => (a._ms - b._ms) * dir).forEach(tr => tb.appendChild(tr));
