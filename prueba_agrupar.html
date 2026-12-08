@@ -430,13 +430,13 @@ function agruparListas() {
     lista.forEach(g => { g.filas.sort((a, b) => (a._ms - b._ms) * dir); g.ms = g.filas.reduce((m, tr) => dir < 0 ? Math.max(m, tr._ms) : Math.min(m, tr._ms || 9e15), dir < 0 ? 0 : 9e15); });
     lista.sort((a, b) => { if (a.srv.id === 'otro') return 1; if (b.srv.id === 'otro') return -1; return (a.ms - b.ms) * dir; });
     lista.forEach(g => {
-      const clave = d.id + '|' + g.srv.id, cerrado = !!agrCerrados[clave], todo = !!agrTodo[clave], n = g.filas.length;
+      const clave = d.id + '|' + g.srv.id, cerrado = agrCerrados[clave] !== false, todo = !!agrTodo[clave], n = g.filas.length;  // de inicio todo sale colapsado
       const h = document.createElement('tr'); h.className = 'agr-h' + (cerrado ? ' cerrado' : ''); h.dataset.agr = g.srv.id;
       const td = document.createElement('td'); td.colSpan = ncol;
       td.innerHTML = '<span class="agr-f">▾</span>' + g.srv.emoji + ' ' + esc(g.srv.nombre) + '<span class="agr-n">' + n + '</span><span class="agr-r">' + (dir < 0 ? 'el más reciente: ' : 'el más antiguo: ') + agrHace(g.ms) + '</span>';
       h.appendChild(td); tb.appendChild(h);
       g.filas.forEach((tr, i) => { tb.appendChild(tr); tr.classList.toggle('agr-oculta', cerrado || (!todo && i >= AGR_VISIBLES)); });
-      h.addEventListener('click', () => { agrCerrados[clave] = !agrCerrados[clave]; agruparListas(); });
+      h.addEventListener('click', () => { agrCerrados[clave] = (agrCerrados[clave] === false); agruparListas(); });
       if (!cerrado && n > AGR_VISIBLES) {
         const vm = document.createElement('tr'); vm.className = 'agr-vm';
         const t2 = document.createElement('td'); t2.colSpan = ncol; t2.textContent = todo ? '▴ Ver menos' : '▸ ' + (n - AGR_VISIBLES) + ' más…';
