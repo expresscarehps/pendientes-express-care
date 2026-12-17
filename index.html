@@ -876,6 +876,7 @@ function fichaLlanta(d, pedida) {
   let h = '<div class="card" style="border-top-color:' + color + '"><div class="pad">';
   h += '<div style="font-size:14px;color:#1a1a1a">🛞 ' + quien + (revisar && !pedida ? ' <span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700">⚠️ REVISAR</span>' : '') + '</div>';
   h += '<div style="font-size:14px;margin:6px 0"><b>' + llanta + '</b> · ' + cantTxt + ' · ' + precio + '</div>';
+  h += d.proveedor ? '<div style="font-size:13px;margin:0 0 3px">Proveedor: <b>' + esc(d.proveedor) + '</b></div>' : '<div style="font-size:13px;margin:0 0 3px;color:#92400e;font-weight:600">⚠️ Proveedor por confirmar (no aparece en la cotización)</div>';
   h += '<div class="ayuda" style="margin:0 0 3px">' + cita + ult + '</div>';
   if (d.evidencia) h += '<div class="ayuda" style="margin:0 0 3px;font-style:italic">Cliente: «' + esc(d.evidencia) + '»</div>';
   if (dudosa && !pedida) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">No quedó claro que ya haya elegido llantas: revisar el chat.</div>';
