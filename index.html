@@ -132,6 +132,16 @@
   #aclMenu .cm .btn{margin-top:8px}
   #aclMenu .cm .err{color:var(--val-red);font-size:12px;min-height:16px;margin-top:4px}
   #aclAviso{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:210;background:#1a1a1a;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;max-width:92vw;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+  .lcols{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  .lcol{background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}
+  .lcolh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 13px;color:#fff;font-weight:700;font-size:13px}
+  .lcolh .n{background:rgba(255,255,255,.22);border-radius:999px;padding:1px 10px;font-size:12px}
+  .lcol.pend .lcolh{background:#1e3a8a}
+  .lcol.hecha .lcolh{background:#166534}
+  .lcolb{padding:10px;max-height:calc(100vh - 250px);min-height:120px;overflow-y:auto}
+  .lcolb .card{margin-bottom:10px}
+  .lcolb .vacio{padding:18px 8px;text-align:center;font-size:13px;color:#64748b}
+  @media(max-width:760px){.lcols{grid-template-columns:1fr}.lcolb{max-height:none}}
   .anu{display:inline-block;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;margin-left:6px;background:#eef2ff;color:#3730a3;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
   .acl-tag{display:inline-block;background:#ecfdf5;color:#065f46;border-radius:5px;padding:3px 8px;font-size:12px;font-weight:600}
   @media(max-width:600px){
@@ -817,7 +827,7 @@ async function marcarQueja(id, marcar) {
 }
 
 // ---------- Llantas confirmadas: validar con proveedor (todas las cuentas con acceso) ----------
-// Lee lo que guarda n8n en llantas_reporte (una ficha por conversación) y las marcas «ya pedidas» en llantas_pedidas.
+// Lee lo que guarda n8n en llantas_reporte (una ficha por conversación) y las marcas «ya ordenadas» en llantas_pedidas (el nombre de la colección no cambia).
 // Con ?q=prueba se leen las colecciones de prueba.
 const COL_LLA = QEN_PRUEBA ? 'llantas_reporte_prueba' : 'llantas_reporte';
 const COL_LPED = QEN_PRUEBA ? 'llantas_pedidas_prueba' : 'llantas_pedidas';
@@ -828,7 +838,7 @@ function lDinero(n) {
   if (!isFinite(v) || v <= 0) return '';
   try { return v.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }); } catch (e) { return '$' + v.toFixed(2); }
 }
-// Pedida: alguien la marcó y la elección no ha cambiado desde entonces (misma regla que el correo).
+// Ordenada: alguien la marcó y la elección no ha cambiado desde entonces (misma regla que el correo).
 function lPedida(d) {
   const m = llantasPed[lId(d)];
   return !!m && String(m.eleccionClave || '') === String(d.eleccionClave || '');
@@ -844,7 +854,7 @@ async function cargarLlantas() {
 }
 async function pintarLlantas() {
   $('tituloReporte').textContent = '🛞 Llantas confirmadas: validar con proveedor';
-  $('subReporte').textContent = 'Clientes que ya eligieron llantas · confirma existencia con el proveedor, pídelas y márcalas' + (QEN_PRUEBA ? ' · DATOS DE PRUEBA' : '');
+  $('subReporte').textContent = 'Clientes que ya eligieron llantas · confirma existencia con el proveedor, ordénalas y márcalas' + (QEN_PRUEBA ? ' · DATOS DE PRUEBA' : '');
   $('contenido').innerHTML = '<div class="plano">Cargando…</div>';
   await cargarLlantas();
   pintarLlantasVista();
@@ -870,9 +880,9 @@ function fichaLlanta(d, pedida) {
   if (d.evidencia) h += '<div class="ayuda" style="margin:0 0 3px;font-style:italic">Cliente: «' + esc(d.evidencia) + '»</div>';
   if (dudosa && !pedida) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">No quedó claro que ya haya elegido llantas: revisar el chat.</div>';
   if (revisar && !pedida && d.razon) h += '<div style="font-size:12px;color:#92400e;margin-top:3px">' + esc(d.razon) + '</div>';
-  if (cambio) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">🔁 Ya estaba marcada como pedida, pero la elección cambió: revisar.</div>';
-  if (pedida) h += '<div class="ayuda" style="margin-top:6px;color:#166534">✔ Marcada como pedida' + (m && m.por ? ' por ' + esc(m.por) : '') + '.</div>';
-  h += '<div style="margin-top:8px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (pedida ? ';background:#64748b' : '') + '" data-lped="' + esc(id) + '" data-marcar="' + (pedida ? '0' : '1') + '">' + (pedida ? '↩ Deshacer' : '✔ Ya pedidas al proveedor') + '</button></div>';
+  if (cambio) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">🔁 Ya estaba marcada como ordenada, pero la elección cambió: revisar.</div>';
+  if (pedida) h += '<div class="ayuda" style="margin-top:6px;color:#166534">✔ Marcada como ordenada' + (m && m.por ? ' por ' + esc(m.por) : '') + '.</div>';
+  h += '<div style="margin-top:8px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (pedida ? ';background:#64748b' : '') + '" data-lped="' + esc(id) + '" data-marcar="' + (pedida ? '0' : '1') + '">' + (pedida ? '↩ Deshacer' : '✔ Ya ordenadas con el proveedor') + '</button></div>';
   h += '</div></div>';
   return h;
 }
@@ -883,15 +893,20 @@ function pintarLlantasVista() {
   const pend = vigentes.filter(d => !lPedida(d)).sort((a, b) => (Number(a.ultimoClienteMs) || 0) - (Number(b.ultimoClienteMs) || 0));
   const hechas = vigentes.filter(d => lPedida(d)).sort((a, b) => (Number(b.ultimoClienteMs) || 0) - (Number(a.ultimoClienteMs) || 0));
   const rev = pend.filter(d => lBool(d.revisar)).length;
-  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + pend.length + ' por pedir al proveedor (' + rev + ' con marca REVISAR) · ' + hechas.length + ' ya pedidas</div></div></div>';
+  const sp = ($('lPend') && $('lPend').scrollTop) || 0, sh = ($('lHechas') && $('lHechas').scrollTop) || 0, y = window.scrollY;
+  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + pend.length + ' por ordenar al proveedor (' + rev + ' con marca REVISAR) · ' + hechas.length + ' ya ordenadas</div></div></div>';
   if (!llantas.length) h += '<div class="plano">Todavía no hay llantas guardadas. Aparecen después de la corrida de las 9:02.</div>';
-  else if (!pend.length) h += '<div class="plano" style="color:#166534;font-weight:600">✅ Ninguna pendiente de pedir al proveedor</div>';
-  h += pend.map(d => fichaLlanta(d, false)).join('');
-  if (hechas.length) h += '<details class="sec" id="lHechas"><summary>Ya pedidas (' + hechas.length + ')</summary><div class="cuerpo">' + hechas.map(d => fichaLlanta(d, true)).join('') + '</div></details>';
-  const abierto = $('lHechas') ? $('lHechas').open : false;
-  const y = window.scrollY;
+  else {
+    h += '<div class="lcols">';
+    h += '<div class="lcol pend"><div class="lcolh"><span>🛞 Por ordenar al proveedor</span><span class="n">' + pend.length + '</span></div><div class="lcolb" id="lPend">' +
+      (pend.length ? pend.map(d => fichaLlanta(d, false)).join('') : '<div class="vacio" style="color:#166534;font-weight:600">✅ Ninguna pendiente de ordenar</div>') + '</div></div>';
+    h += '<div class="lcol hecha"><div class="lcolh"><span>✅ Ya ordenadas</span><span class="n">' + hechas.length + '</span></div><div class="lcolb" id="lHechas">' +
+      (hechas.length ? hechas.map(d => fichaLlanta(d, true)).join('') : '<div class="vacio">Aquí aparecen las que marques como ordenadas.</div>') + '</div></div>';
+    h += '</div>';
+  }
   $('contenido').innerHTML = h;
-  if ($('lHechas')) $('lHechas').open = abierto;
+  if ($('lPend')) $('lPend').scrollTop = sp;
+  if ($('lHechas')) $('lHechas').scrollTop = sh;
   window.scrollTo(0, y);
   $('contenido').querySelectorAll('button[data-lped]').forEach(b => b.addEventListener('click', () => marcarLlanta(b.dataset.lped, b.dataset.marcar === '1')));
 }
