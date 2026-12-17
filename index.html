@@ -215,8 +215,9 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const $ = (id) => document.getElementById(id);
 let usuario = null, reportes = [], actual = null, esAdmin = false;
-let vistaUso = false, vistaUsr = false, vistaProv = false, vistaEsp = false, vistaQue = false;
+let vistaUso = false, vistaUsr = false, vistaProv = false, vistaEsp = false, vistaQue = false, vistaLla = false;
 let quejas = [], quejasAt = {}, quejasErr = '';
+let llantas = [], llantasPed = {}, llantasErr = '';
 
 const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Acceso: Carlos siempre; los demás solo si su correo está en la lista y está activo.
@@ -289,16 +290,18 @@ function pintarTabs() {
   let h = '';
   tipos.forEach(t => {
     const r = reportes.find(x => x.tipo === t);
-    h += '<button class="tab' + (!vistaUso && !vistaUsr && !vistaProv && !vistaEsp && !vistaQue && actual && actual.tipo === t ? ' on' : '') + '" data-tipo="' + t + '">' + etiquetaTipo(t) + ' · ' + fmtFecha(r.fecha) + '</button>';
+    h += '<button class="tab' + (!vistaUso && !vistaUsr && !vistaProv && !vistaEsp && !vistaQue && !vistaLla && actual && actual.tipo === t ? ' on' : '') + '" data-tipo="' + t + '">' + etiquetaTipo(t) + ' · ' + fmtFecha(r.fecha) + '</button>';
   });
   if (reportes.some(r => r.esperaResumen)) h += '<button class="tab' + (vistaEsp ? ' on' : '') + '" data-esp="1">⏳ Esperando: por tema</button>';
+  h += '<button class="tab' + (vistaLla ? ' on' : '') + '" data-lla="1">🛞 Llantas</button>';
   if (esAdmin) h += '<button class="tab' + (vistaQue ? ' on' : '') + '" data-que="1">🚨 Quejas</button>';
   if (esAdmin) h += '<button class="tab' + (vistaUso ? ' on' : '') + '" data-uso="1">📈 Uso de la página</button>';
   if (esAdmin) h += '<button class="tab' + (vistaUsr ? ' on' : '') + '" data-usr="1">👥 Usuarios</button>';
   if (esAdmin) h += '<button class="tab' + (vistaProv ? ' on' : '') + '" data-prov="1">🚫 Proveedores</button>';
   $('tabs').innerHTML = h;
   $('tabs').querySelectorAll('.tab').forEach(b => b.addEventListener('click', async () => {
-    vistaQue = false;
+    vistaQue = false; vistaLla = false;
+    if (b.dataset.lla) { vistaLla = true; vistaEsp = false; vistaUso = false; vistaUsr = false; vistaProv = false; registrar('llantas_abrir'); pintarTabs(); await pintarLlantas(); return; }
     if (b.dataset.que) { if (!esAdmin) return; vistaQue = true; vistaEsp = false; vistaUso = false; vistaUsr = false; vistaProv = false; registrar('quejas_abrir'); pintarTabs(); await pintarQuejas(); return; }
     if (b.dataset.esp) { vistaEsp = true; vistaUso = false; vistaUsr = false; vistaProv = false; registrar('esperando_tema'); pintarTabs(); pintarEsperando(); return; }
     if (b.dataset.uso) { vistaUso = true; vistaUsr = false; vistaProv = false; vistaEsp = false; pintarTabs(); await pintarUso(); return; }
@@ -712,6 +715,7 @@ const COL_QUE = QEN_PRUEBA ? 'quejas_reporte_prueba' : 'quejas_reporte';
 const COL_QAT = QEN_PRUEBA ? 'quejas_atendidas_prueba' : 'quejas_atendidas';
 function abrirQuejasSiHash() {
   if (esAdmin && location.hash === '#quejas') { const b = $('tabs').querySelector('[data-que]'); if (b) b.click(); }
+  if (location.hash === '#llantas') { const b = $('tabs').querySelector('[data-lla]'); if (b) b.click(); }
 }
 function qFuera(ms) {
   const l = new Date(ms - 6 * 3600000), dia = l.getUTCDay(), h = l.getUTCHours() + l.getUTCMinutes() / 60;
@@ -809,6 +813,102 @@ async function marcarQueja(id, marcar) {
       registrar('queja_deshacer');
     }
     pintarQuejasVista();
+  } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); }
+}
+
+// ---------- Llantas confirmadas: validar con proveedor (todas las cuentas con acceso) ----------
+// Lee lo que guarda n8n en llantas_reporte (una ficha por conversación) y las marcas «ya pedidas» en llantas_pedidas.
+// Con ?q=prueba se leen las colecciones de prueba.
+const COL_LLA = QEN_PRUEBA ? 'llantas_reporte_prueba' : 'llantas_reporte';
+const COL_LPED = QEN_PRUEBA ? 'llantas_pedidas_prueba' : 'llantas_pedidas';
+function lBool(v) { return v === true || v === 'true'; }
+function lId(d) { return String(d.id || d._id || ''); }
+function lDinero(n) {
+  const v = Number(n);
+  if (!isFinite(v) || v <= 0) return '';
+  try { return v.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }); } catch (e) { return '$' + v.toFixed(2); }
+}
+// Pedida: alguien la marcó y la elección no ha cambiado desde entonces (misma regla que el correo).
+function lPedida(d) {
+  const m = llantasPed[lId(d)];
+  return !!m && String(m.eleccionClave || '') === String(d.eleccionClave || '');
+}
+async function cargarLlantas() {
+  llantasErr = '';
+  try {
+    const sn = await getDocs(query(collection(db, COL_LLA), orderBy('actualizado', 'desc'), limit(300)));
+    llantas = sn.docs.map(d => Object.assign({ _id: d.id }, d.data()));
+    const sp = await getDocs(collection(db, COL_LPED));
+    llantasPed = {}; sp.docs.forEach(d => { llantasPed[d.id] = d.data(); });
+  } catch (e) { llantasErr = e.code || 'error'; llantas = []; llantasPed = {}; }
+}
+async function pintarLlantas() {
+  $('tituloReporte').textContent = '🛞 Llantas confirmadas: validar con proveedor';
+  $('subReporte').textContent = 'Clientes que ya eligieron llantas · confirma existencia con el proveedor, pídelas y márcalas' + (QEN_PRUEBA ? ' · DATOS DE PRUEBA' : '');
+  $('contenido').innerHTML = '<div class="plano">Cargando…</div>';
+  await cargarLlantas();
+  pintarLlantasVista();
+}
+function fichaLlanta(d, pedida) {
+  const id = lId(d);
+  const cant = Number(d.cantidad) || 0, total = Number(d.precioTotal) || 0, unit = Number(d.precioUnitario) || 0;
+  const dudosa = lBool(d.dudosa), revisar = lBool(d.revisar);
+  const tel = String(d.telefono || '');
+  const quien = '<b>' + esc(d.nombre || 'Sin nombre') + '</b>' + (tel ? ' · ' + esc(tel) : '') + (d.waUrl ? ' · <a href="' + esc(d.waUrl) + '" target="_blank" rel="noopener">abrir WhatsApp 💬</a>' : '');
+  const llanta = esc(d.marcaModelo || 'Llanta por confirmar') + (Number(d.opcion) ? ' (opción ' + Number(d.opcion) + ')' : '') + (d.medida ? ' · ' + esc(d.medida) : '');
+  const cantTxt = cant ? cant + (cant === 1 ? ' llanta' : ' llantas') : 'cantidad por confirmar';
+  const precio = total ? 'total ' + lDinero(total) + (unit ? ' (' + lDinero(unit) + ' c/u)' : '') : 'precio por confirmar';
+  const cita = d.citaBoton ? 'Cita (botón): ' + esc(d.citaBoton) : (d.citaMencionada ? 'Cita (lo dijo en el chat): ' + esc(d.citaMencionada) : 'Sin cita todavía');
+  const ult = Number(d.ultimoClienteMs) ? ' · Último mensaje del cliente: ' + esc(qFecha(Number(d.ultimoClienteMs))) : '';
+  const m = llantasPed[id];
+  const cambio = !pedida && m && String(m.eleccionClave || '') !== String(d.eleccionClave || '');
+  const color = pedida ? '#16a34a' : (revisar ? '#d97706' : '#2563eb');
+  let h = '<div class="card" style="border-top-color:' + color + '"><div class="pad">';
+  h += '<div style="font-size:14px;color:#1a1a1a">🛞 ' + quien + (revisar && !pedida ? ' <span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700">⚠️ REVISAR</span>' : '') + '</div>';
+  h += '<div style="font-size:14px;margin:6px 0"><b>' + llanta + '</b> · ' + cantTxt + ' · ' + precio + '</div>';
+  h += '<div class="ayuda" style="margin:0 0 3px">' + cita + ult + '</div>';
+  if (d.evidencia) h += '<div class="ayuda" style="margin:0 0 3px;font-style:italic">Cliente: «' + esc(d.evidencia) + '»</div>';
+  if (dudosa && !pedida) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">No quedó claro que ya haya elegido llantas: revisar el chat.</div>';
+  if (revisar && !pedida && d.razon) h += '<div style="font-size:12px;color:#92400e;margin-top:3px">' + esc(d.razon) + '</div>';
+  if (cambio) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">🔁 Ya estaba marcada como pedida, pero la elección cambió: revisar.</div>';
+  if (pedida) h += '<div class="ayuda" style="margin-top:6px;color:#166534">✔ Marcada como pedida' + (m && m.por ? ' por ' + esc(m.por) : '') + '.</div>';
+  h += '<div style="margin-top:8px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (pedida ? ';background:#64748b' : '') + '" data-lped="' + esc(id) + '" data-marcar="' + (pedida ? '0' : '1') + '">' + (pedida ? '↩ Deshacer' : '✔ Ya pedidas al proveedor') + '</button></div>';
+  h += '</div></div>';
+  return h;
+}
+function pintarLlantasVista() {
+  if (llantasErr) { $('contenido').innerHTML = '<div class="plano">No se pudieron leer las llantas (' + esc(llantasErr) + '). Si dice permission-denied, avisa a Carlos: faltan las reglas de Firebase.</div>'; return; }
+  const ahora = Date.now();
+  const vigentes = llantas.filter(d => (lBool(d.eligioFirme) || lBool(d.dudosa)) && (!Date.parse(d.actualizado) || ahora - Date.parse(d.actualizado) <= 14 * 86400000));
+  const pend = vigentes.filter(d => !lPedida(d)).sort((a, b) => (Number(a.ultimoClienteMs) || 0) - (Number(b.ultimoClienteMs) || 0));
+  const hechas = vigentes.filter(d => lPedida(d)).sort((a, b) => (Number(b.ultimoClienteMs) || 0) - (Number(a.ultimoClienteMs) || 0));
+  const rev = pend.filter(d => lBool(d.revisar)).length;
+  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + pend.length + ' por pedir al proveedor (' + rev + ' con marca REVISAR) · ' + hechas.length + ' ya pedidas</div></div></div>';
+  if (!llantas.length) h += '<div class="plano">Todavía no hay llantas guardadas. Aparecen después de la corrida de las 9:02.</div>';
+  else if (!pend.length) h += '<div class="plano" style="color:#166534;font-weight:600">✅ Ninguna pendiente de pedir al proveedor</div>';
+  h += pend.map(d => fichaLlanta(d, false)).join('');
+  if (hechas.length) h += '<details class="sec" id="lHechas"><summary>Ya pedidas (' + hechas.length + ')</summary><div class="cuerpo">' + hechas.map(d => fichaLlanta(d, true)).join('') + '</div></details>';
+  const abierto = $('lHechas') ? $('lHechas').open : false;
+  const y = window.scrollY;
+  $('contenido').innerHTML = h;
+  if ($('lHechas')) $('lHechas').open = abierto;
+  window.scrollTo(0, y);
+  $('contenido').querySelectorAll('button[data-lped]').forEach(b => b.addEventListener('click', () => marcarLlanta(b.dataset.lped, b.dataset.marcar === '1')));
+}
+async function marcarLlanta(id, marcar) {
+  const d = llantas.find(x => lId(x) === id);
+  if (!d) return;
+  try {
+    if (marcar) {
+      await setDoc(doc(db, COL_LPED, id), { id: id, conversacionId: d.conversacionId || '', por: usuario.email, eleccionClave: String(d.eleccionClave || ''), ts: serverTimestamp() });
+      llantasPed[id] = { id: id, por: usuario.email, eleccionClave: String(d.eleccionClave || '') };
+      registrar('llanta_pedida');
+    } else {
+      await deleteDoc(doc(db, COL_LPED, id));
+      delete llantasPed[id];
+      registrar('llanta_deshacer');
+    }
+    pintarLlantasVista();
   } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); }
 }
 
