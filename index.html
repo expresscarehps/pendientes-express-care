@@ -838,11 +838,18 @@ function lDinero(n) {
   if (!isFinite(v) || v <= 0) return '';
   try { return v.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }); } catch (e) { return '$' + v.toFixed(2); }
 }
-// Ordenada: alguien la marcó y la elección no ha cambiado desde entonces (misma regla que el correo).
-function lPedida(d) {
+// Marca vigente: alguien la marcó y la elección no ha cambiado desde entonces (misma regla que el correo).
+// estado: 'pedida' (o sin campo, marcas viejas) = ya ordenada · 'instalada' · 'cancelada'. Todas viven en llantas_pedidas, así el correo y la etiqueta las dejan fuera de «por ordenar».
+function lMarca(d) {
   const m = llantasPed[lId(d)];
-  return !!m && String(m.eleccionClave || '') === String(d.eleccionClave || '');
+  return (m && String(m.eleccionClave || '') === String(d.eleccionClave || '')) ? m : null;
 }
+function lEstado(d) {
+  const m = lMarca(d);
+  if (!m) return '';
+  return (m.estado === 'cancelada' || m.estado === 'instalada') ? m.estado : 'pedida';
+}
+function lPedida(d) { return lEstado(d) === 'pedida'; }
 async function cargarLlantas() {
   llantasErr = '';
   try {
@@ -881,21 +888,37 @@ function fichaLlanta(d, pedida) {
   if (d.evidencia) h += '<div class="ayuda" style="margin:0 0 3px;font-style:italic">Cliente: «' + esc(d.evidencia) + '»</div>';
   if (dudosa && !pedida) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">No quedó claro que ya haya elegido llantas: revisar el chat.</div>';
   if (revisar && !pedida && d.razon) h += '<div style="font-size:12px;color:#92400e;margin-top:3px">' + esc(d.razon) + '</div>';
-  if (cambio) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">🔁 Ya estaba marcada como ordenada, pero la elección cambió: revisar.</div>';
+  if (cambio) h += '<div style="font-size:12px;color:#92400e;font-weight:600;margin-top:3px">🔁 Ya estaba marcada como ' + (m.estado === 'cancelada' ? 'cancelada' : (m.estado === 'instalada' ? 'instalada' : 'ordenada')) + ', pero la elección cambió: revisar.</div>';
   if (pedida) h += '<div class="ayuda" style="margin-top:6px;color:#166534">✔ Marcada como ordenada' + (m && m.por ? ' por ' + esc(m.por) : '') + '.</div>';
-  h += '<div style="margin-top:8px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (pedida ? ';background:#64748b' : '') + '" data-lped="' + esc(id) + '" data-marcar="' + (pedida ? '0' : '1') + '">' + (pedida ? '↩ Deshacer' : '✔ Ya ordenadas con el proveedor') + '</button></div>';
+  h += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px' + (pedida ? ';background:#64748b' : '') + '" data-lped="' + esc(id) + '" data-marcar="' + (pedida ? '0' : '1') + '">' + (pedida ? '↩ Deshacer' : '✔ Ya ordenadas con el proveedor') + '</button>' +
+    (pedida ? '<button class="btn" style="width:auto;padding:6px 12px;font-size:12px;background:#166534" data-linst="' + esc(id) + '">🔧 Instaladas</button>' : '') +
+    '<button class="btn" style="width:auto;padding:6px 12px;font-size:12px;background:#a61b1b" data-lcan="' + esc(id) + '">✖ Cancelar</button></div>';
   h += '</div></div>';
   return h;
+}
+function lFechaMarca(m) {
+  try { const t = m && m.ts && m.ts.toDate ? m.ts.toDate() : null; return t ? qFecha(t.getTime()) : ''; } catch (e) { return ''; }
+}
+function fichaCerrada(d) {
+  const id = lId(d), m = lMarca(d) || {}, inst = m.estado === 'instalada';
+  const quien = '<b>' + esc(d.nombre || 'Sin nombre') + '</b>' + (d.telefono ? ' · ' + esc(d.telefono) : '');
+  const llanta = esc(d.marcaModelo || 'Llanta por confirmar') + (d.medida ? ' · ' + esc(d.medida) : '') + (Number(d.cantidad) ? ' · ' + Number(d.cantidad) + (Number(d.cantidad) === 1 ? ' llanta' : ' llantas') : '');
+  const f = lFechaMarca(m);
+  return '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #e2e8f0">' +
+    '<div style="font-size:13px;min-width:0"><span style="font-weight:700;color:' + (inst ? '#166534' : '#b91c1c') + '">' + (inst ? '🔧 Instaladas' : '✖ Cancelada') + '</span> · ' + quien + '<div class="ayuda" style="margin:2px 0 0">' + llanta + (m.por ? ' · ' + esc(m.por) : '') + (f ? ' · ' + esc(f) : '') + '</div></div>' +
+    '<button class="btn" style="width:auto;padding:5px 10px;font-size:12px;background:#64748b" data-lreab="' + esc(id) + '">↩ ' + ((inst || m.desde === 'pedida') ? 'Volver a «Ya ordenadas»' : 'Volver a «Por ordenar»') + '</button></div>';
 }
 function pintarLlantasVista() {
   if (llantasErr) { $('contenido').innerHTML = '<div class="plano">No se pudieron leer las llantas (' + esc(llantasErr) + '). Si dice permission-denied, avisa a Carlos: faltan las reglas de Firebase.</div>'; return; }
   const ahora = Date.now();
   const vigentes = llantas.filter(d => (lBool(d.eligioFirme) || lBool(d.dudosa)) && (!Date.parse(d.actualizado) || ahora - Date.parse(d.actualizado) <= 14 * 86400000));
-  const pend = vigentes.filter(d => !lPedida(d)).sort((a, b) => (Number(a.ultimoClienteMs) || 0) - (Number(b.ultimoClienteMs) || 0));
+  const pend = vigentes.filter(d => lEstado(d) === '').sort((a, b) => (Number(a.ultimoClienteMs) || 0) - (Number(b.ultimoClienteMs) || 0));
   const hechas = vigentes.filter(d => lPedida(d)).sort((a, b) => (Number(b.ultimoClienteMs) || 0) - (Number(a.ultimoClienteMs) || 0));
+  const cerradas = vigentes.filter(d => { const e = lEstado(d); return e === 'instalada' || e === 'cancelada'; }).sort((a, b) => (Number(b.ultimoClienteMs) || 0) - (Number(a.ultimoClienteMs) || 0));
+  const cerrAbierta = !!($('lCerr') && $('lCerr').open);
   const rev = pend.filter(d => lBool(d.revisar)).length;
   const sp = ($('lPend') && $('lPend').scrollTop) || 0, sh = ($('lHechas') && $('lHechas').scrollTop) || 0, y = window.scrollY;
-  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + pend.length + ' por ordenar al proveedor (' + rev + ' con marca REVISAR) · ' + hechas.length + ' ya ordenadas</div></div></div>';
+  let h = '<div class="card"><div class="pad"><div class="ayuda" style="margin:0">' + pend.length + ' por ordenar al proveedor (' + rev + ' con marca REVISAR) · ' + hechas.length + ' ya ordenadas' + (cerradas.length ? ' · ' + cerradas.length + ' instaladas o canceladas' : '') + '</div></div></div>';
   if (!llantas.length) h += '<div class="plano">Todavía no hay llantas guardadas. Aparecen después de la corrida de las 9:02.</div>';
   else {
     h += '<div class="lcols">';
@@ -904,20 +927,33 @@ function pintarLlantasVista() {
     h += '<div class="lcol hecha"><div class="lcolh"><span>✅ Ya ordenadas</span><span class="n">' + hechas.length + '</span></div><div class="lcolb" id="lHechas">' +
       (hechas.length ? hechas.map(d => fichaLlanta(d, true)).join('') : '<div class="vacio">Aquí aparecen las que marques como ordenadas.</div>') + '</div></div>';
     h += '</div>';
+    if (cerradas.length) h += '<details id="lCerr" style="margin-top:12px"' + (cerrAbierta ? ' open' : '') + '><summary style="cursor:pointer;font-size:13px;font-weight:700;color:#475569">📁 Instaladas y canceladas (' + cerradas.length + ') · por si te equivocaste</summary><div class="card" style="margin-top:8px"><div class="pad">' + cerradas.map(fichaCerrada).join('') + '</div></div></details>';
   }
   $('contenido').innerHTML = h;
   if ($('lPend')) $('lPend').scrollTop = sp;
   if ($('lHechas')) $('lHechas').scrollTop = sh;
   window.scrollTo(0, y);
   $('contenido').querySelectorAll('button[data-lped]').forEach(b => b.addEventListener('click', () => marcarLlanta(b.dataset.lped, b.dataset.marcar === '1')));
+  $('contenido').querySelectorAll('button[data-lcan]').forEach(b => b.addEventListener('click', () => cambiarEstadoLlanta(b.dataset.lcan, 'cancelar')));
+  $('contenido').querySelectorAll('button[data-linst]').forEach(b => b.addEventListener('click', () => cambiarEstadoLlanta(b.dataset.linst, 'instalar')));
+  $('contenido').querySelectorAll('button[data-lreab]').forEach(b => b.addEventListener('click', () => cambiarEstadoLlanta(b.dataset.lreab, 'reabrir')));
+}
+// Avisa a n8n para que ponga (o quite) la etiqueta «llantas-confirmadas» al cliente en GHL. n8n revisa por su cuenta el estado real en Firestore.
+const URL_ETIQUETA_LLANTAS = 'https://hpsexpresscare.app.n8n.cloud/webhook/llantas-confirmadas-etiqueta';
+async function avisarEtiquetaLlanta(id) {
+  try {
+    const r = await fetch(URL_ETIQUETA_LLANTAS + '?c=' + encodeURIComponent(id) + (QEN_PRUEBA ? '&p=1' : ''), { method: 'GET' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok !== true) throw new Error('aviso');
+  } catch (e) { aviso('Quedó guardado, pero no se pudo actualizar la etiqueta del cliente en GHL. Avísale a Carlos.'); }
 }
 async function marcarLlanta(id, marcar) {
   const d = llantas.find(x => lId(x) === id);
   if (!d) return;
   try {
     if (marcar) {
-      await setDoc(doc(db, COL_LPED, id), { id: id, conversacionId: d.conversacionId || '', por: usuario.email, eleccionClave: String(d.eleccionClave || ''), ts: serverTimestamp() });
-      llantasPed[id] = { id: id, por: usuario.email, eleccionClave: String(d.eleccionClave || '') };
+      await setDoc(doc(db, COL_LPED, id), { id: id, conversacionId: d.conversacionId || '', por: usuario.email, eleccionClave: String(d.eleccionClave || ''), estado: 'pedida', ts: serverTimestamp() });
+      llantasPed[id] = { id: id, por: usuario.email, eleccionClave: String(d.eleccionClave || ''), estado: 'pedida' };
       registrar('llanta_pedida');
     } else {
       await deleteDoc(doc(db, COL_LPED, id));
@@ -925,7 +961,40 @@ async function marcarLlanta(id, marcar) {
       registrar('llanta_deshacer');
     }
     pintarLlantasVista();
-  } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); }
+  } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); return; }
+  avisarEtiquetaLlanta(id);
+}
+// «Cancelar» (el cliente ya no quiere las llantas), «Instaladas» (ya se las pusimos) y «Volver» (corregir un error). Se guarda en la misma marca de llantas_pedidas con el campo estado.
+async function cambiarEstadoLlanta(id, accion) {
+  const d = llantas.find(x => lId(x) === id);
+  if (!d) return;
+  const eraOrdenada = lPedida(d);
+  if (accion === 'cancelar' && !confirm('¿Cancelar las llantas de ' + (d.nombre || 'este cliente') + '?\n' + (eraOrdenada ? 'Dejarán de salir en «Ya ordenadas». Si ya las ordenaste con el proveedor, acuérdate de cancelar el pedido con él.' : 'Dejarán de salir en la lista «Por ordenar».') + ' Si fue un error, las encuentras abajo en «Instaladas y canceladas».')) return;
+  const clave = String(d.eleccionClave || '');
+  const marca = (estado) => ({ id: id, conversacionId: d.conversacionId || '', por: usuario.email, eleccionClave: clave, estado: estado });
+  try {
+    if (accion === 'cancelar' || accion === 'instalar') {
+      const estado = accion === 'cancelar' ? 'cancelada' : 'instalada';
+      const extra = (accion === 'cancelar' && eraOrdenada) ? { desde: 'pedida' } : {};
+      await setDoc(doc(db, COL_LPED, id), Object.assign(marca(estado), extra, { ts: serverTimestamp() }));
+      llantasPed[id] = Object.assign(marca(estado), extra);
+      registrar(accion === 'cancelar' ? 'llanta_cancelada' : 'llanta_instalada');
+    } else if (accion === 'reabrir') {
+      const m = lMarca(d);
+      if (m && (m.estado === 'instalada' || (m.estado === 'cancelada' && m.desde === 'pedida'))) {
+        await setDoc(doc(db, COL_LPED, id), Object.assign(marca('pedida'), { ts: serverTimestamp() }));
+        llantasPed[id] = marca('pedida');
+      } else {
+        await deleteDoc(doc(db, COL_LPED, id));
+        delete llantasPed[id];
+      }
+      registrar('llanta_reabrir');
+    }
+    pintarLlantasVista();
+    if (accion === 'cancelar') aviso('Listo. Cancelada: ya no sale en «Por ordenar». Está abajo en «Instaladas y canceladas» por si fue un error.');
+    if (accion === 'instalar') aviso('Listo. Instaladas: salen de la lista. Están abajo en «Instaladas y canceladas» por si fue un error.');
+  } catch (e) { aviso('No se pudo guardar (' + (e.code || 'error') + ').'); return; }
+  avisarEtiquetaLlanta(id);
 }
 
 // ---------- Pestaña «Esperando: por tema» ----------
